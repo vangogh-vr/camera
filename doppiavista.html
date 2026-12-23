@@ -1,0 +1,1213 @@
+<!DOCTYPE html>
+<html lang="it" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>DoppiaVista — Fotocamera Doppia</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Font Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+          },
+          colors: {
+            surface: '#0a0a0c',
+            panel: '#141418',
+            accent: '#10b981', // Smeraldo discreto
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background-color: #050507;
+      color: #f4f4f5;
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+
+    /* Animazione flash allo scatto */
+    @keyframes flashAnim {
+      0% { opacity: 0.95; }
+      100% { opacity: 0; }
+    }
+    .flash-active {
+      animation: flashAnim 0.35s ease-out forwards;
+    }
+
+    /* Pulsazione countdown */
+    @keyframes popIn {
+      0% { transform: scale(0.5); opacity: 0; }
+      40% { transform: scale(1.1); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .countdown-pop {
+      animation: popIn 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    /* Effetto specchio per video/immagini */
+    .mirror {
+      transform: scaleX(-1);
+    }
+
+    /* Stili per il riquadro PiP nei 4 angoli */
+    .pip-tl { top: 1rem; left: 1rem; }
+    .pip-tr { top: 1rem; right: 1rem; }
+    .pip-bl { bottom: 1rem; left: 1rem; }
+    .pip-br { bottom: 1rem; right: 1rem; }
+
+    /* Pulsante di scatto stile app nativa */
+    .shutter-btn {
+      width: 74px;
+      height: 74px;
+      border-radius: 9999px;
+      border: 4px solid #ffffff;
+      padding: 4px;
+      background: transparent;
+      transition: transform 0.12s ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .shutter-btn:active {
+      transform: scale(0.92);
+    }
+    .shutter-inner {
+      width: 100%;
+      height: 100%;
+      border-radius: 9999px;
+      background: #ffffff;
+      transition: background-color 0.2s ease;
+    }
+    .shutter-btn.step-two .shutter-inner {
+      background: #10b981;
+    }
+  </style>
+</head>
+<body class="bg-[#050507] text-zinc-100 flex flex-col justify-between h-[100dvh] w-full overflow-hidden">
+
+  <!-- Flash di scatto overlay -->
+  <div id="flashOverlay" class="pointer-events-none fixed inset-0 bg-white opacity-0 z-50"></div>
+
+  <!-- Toast / Avviso non invasivo in alto -->
+  <div id="toastContainer" class="fixed top-14 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md pointer-events-none transition-all duration-300 opacity-0 -translate-y-2">
+    <div id="toastBox" class="bg-zinc-900/95 backdrop-blur-md border border-zinc-700/80 text-zinc-100 text-xs sm:text-sm px-4 py-2.5 rounded-2xl shadow-2xl flex items-center gap-2.5">
+      <span id="toastIcon" class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+      <span id="toastText" class="leading-snug">Avviso</span>
+    </div>
+  </div>
+
+  <!-- BARRA SUPERIORE -->
+  <header class="w-full px-3 sm:px-4 pt-3 pb-2 flex items-center justify-between gap-2 z-30 bg-gradient-to-b from-black/90 via-black/60 to-transparent shrink-0">
+    <!-- Logo / Titolo -->
+    <div class="flex items-center gap-2 min-w-0">
+      <div class="w-8 h-8 rounded-xl bg-zinc-900 border border-zinc-700/80 flex items-center justify-center shrink-0">
+        <!-- Icona Doppia Vista SVG -->
+        <svg class="w-4 h-4 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="4" />
+          <rect x="12" y="5" width="7" height="9" rx="1.5" fill="currentColor" fill-opacity="0.25" />
+        </svg>
+      </div>
+      <div class="leading-tight truncate">
+        <h1 class="text-sm font-bold tracking-tight text-white">DoppiaVista</h1>
+        <p id="modeStatusText" class="text-[11px] text-zinc-400 truncate">Inizializzazione...</p>
+      </div>
+    </div>
+
+    <!-- Switch Modalità (Simultanea / Sequenziale) + Azioni rapide -->
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button id="toggleModeBtn" type="button" title="Cambia modalità di scatto"
+        class="px-2.5 py-1.5 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700/80 text-[11px] font-medium text-zinc-200 flex items-center gap-1.5 transition">
+        <span id="modeDot" class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+        <span id="modeBtnLabel">Auto</span>
+      </button>
+
+      <button id="openDemoBtn" type="button" title="Prova Demo / Carica foto"
+        class="px-2.5 py-1.5 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700/80 text-[11px] font-medium text-sky-300 flex items-center gap-1 transition">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="2" />
+          <circle cx="8.5" cy="8.5" r="1.5" />
+          <path d="m21 15-5-5L5 21" />
+        </svg>
+        <span class="hidden sm:inline">Demo</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- AREA PRINCIPALE: MIRINO LIVE (Camera View) -->
+  <main id="cameraView" class="relative flex-1 w-full flex flex-col items-center justify-center px-3 py-1 min-h-0 overflow-hidden">
+    <!-- Contenitore 3:4 o responsive che ospita le fotocamere -->
+    <div id="viewfinderWrapper" class="relative w-full h-full max-w-[460px] rounded-3xl overflow-hidden bg-zinc-950 border border-zinc-800/90 shadow-2xl flex items-center justify-center">
+
+      <!-- Stato iniziale / permessi mancanti -->
+      <div id="permissionPlaceholder" class="hidden absolute inset-0 z-20 bg-zinc-950/95 flex flex-col items-center justify-center text-center p-6 gap-4">
+        <div class="w-14 h-14 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-400">
+          <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+            <circle cx="12" cy="13" r="3" />
+          </svg>
+        </div>
+        <div>
+          <h2 class="text-base font-semibold text-white mb-1">Fotocamera non attiva</h2>
+          <p id="permissionDesc" class="text-xs text-zinc-400 max-w-xs leading-relaxed">
+            Consenti l'accesso alla fotocamera per iniziare, oppure prova la modalità Demo con due immagini di test o dalla galleria.
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center justify-center gap-2.5 w-full">
+          <button id="retryCameraBtn" type="button" class="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs transition">
+            Attiva Fotocamera
+          </button>
+          <button id="placeholderDemoBtn" type="button" class="px-4 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white font-medium text-xs border border-zinc-700 transition">
+            Prova Demo
+          </button>
+        </div>
+      </div>
+
+      <!-- Stage Live: contiene due slot (Primario e Secondario) posizionati dinamicamente in base al layout -->
+      <div id="liveStage" class="relative w-full h-full overflow-hidden bg-black">
+        <!-- SLOT A (di default: Posteriore) -->
+        <div id="slotPrimary" class="relative w-full h-full overflow-hidden bg-zinc-900">
+          <video id="videoBack" autoplay playsinline muted class="w-full h-full object-cover"></video>
+          <img id="capturedBackPreview" alt="Anteprima foto posteriore" class="hidden w-full h-full object-cover" />
+          <span id="badgeBack" class="absolute bottom-2.5 left-2.5 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-[10px] font-medium text-white/90 border border-white/15 pointer-events-none">
+            Posteriore
+          </span>
+        </div>
+
+        <!-- SLOT B (di default: Anteriore / PiP) -->
+        <div id="slotSecondary" class="overflow-hidden bg-zinc-900 transition-all duration-200 cursor-pointer" title="Tocca per spostare l'angolo nel layout Riquadro">
+          <video id="videoFront" autoplay playsinline muted class="w-full h-full object-cover mirror"></video>
+          <img id="capturedFrontPreview" alt="Anteprima foto anteriore" class="hidden w-full h-full object-cover" />
+          <span id="badgeFront" class="absolute bottom-2 left-2 px-1.5 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-[9px] font-medium text-white/90 border border-white/15 pointer-events-none">
+            Anteriore
+          </span>
+        </div>
+      </div>
+
+      <!-- Badge guida per la Modalità Sequenziale -->
+      <div id="seqBanner" class="hidden absolute top-3 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1.5 rounded-full bg-black/75 backdrop-blur-md border border-emerald-500/50 text-xs font-semibold text-white flex items-center gap-2 shadow-lg whitespace-nowrap">
+        <span id="seqStepDot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+        <span id="seqStepText">Passo 1 di 2: Scatta Posteriore</span>
+      </div>
+
+      <!-- Suggerimento PiP -->
+      <div id="pipHint" class="hidden absolute bottom-3 right-3 z-20 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-sm text-[10px] text-zinc-200 border border-white/10 pointer-events-none">
+        Tocca il riquadro per spostarlo
+      </div>
+
+      <!-- Timestamp anteprima sul mirino -->
+      <div id="liveTimestamp" class="hidden absolute bottom-3 left-3 z-20 px-2.5 py-1 rounded-lg bg-black/55 backdrop-blur-sm font-mono text-[11px] font-semibold text-amber-300 tracking-wide border border-amber-300/20 pointer-events-none">
+      </div>
+
+      <!-- Overlay Countdown 3-2-1 -->
+      <div id="countdownOverlay" class="hidden absolute inset-0 z-30 bg-black/35 backdrop-blur-[2px] flex items-center justify-center pointer-events-none">
+        <span id="countdownNumber" class="text-8xl font-extrabold text-white drop-shadow-[0_4px_24px_rgba(0,0,0,0.85)] countdown-pop">3</span>
+      </div>
+    </div>
+  </main>
+
+  <!-- AREA ANTEPRIMA E SALVATAGGIO (Post-Scatto) -->
+  <section id="previewView" class="hidden relative flex-1 w-full flex flex-col items-center justify-center px-3 py-1 min-h-0 overflow-hidden">
+    <div class="relative w-full h-full max-w-[460px] flex flex-col items-center justify-center gap-2.5 min-h-0">
+      <!-- Immagine finale composita generata dal Canvas -->
+      <div class="relative flex-1 w-full min-h-0 rounded-3xl overflow-hidden bg-zinc-950 border border-zinc-800 shadow-2xl flex items-center justify-center">
+        <img id="finalImage" alt="Foto combinata DoppiaVista" class="max-w-full max-h-full w-auto h-auto object-contain" />
+      </div>
+
+      <!-- Cambio layout rapido anche DOPO lo scatto -->
+      <div class="w-full flex items-center justify-between gap-2 bg-zinc-900/90 border border-zinc-800 rounded-2xl px-2.5 py-1.5 shrink-0">
+        <span class="text-[11px] font-medium text-zinc-400 pl-1">Layout:</span>
+        <div class="flex items-center gap-1">
+          <button data-layout="pip" type="button" class="layout-btn-preview px-2.5 py-1.5 rounded-xl text-[11px] font-medium transition">PiP</button>
+          <button data-layout="split-v" type="button" class="layout-btn-preview px-2.5 py-1.5 rounded-xl text-[11px] font-medium transition">Verticale</button>
+          <button data-layout="split-h" type="button" class="layout-btn-preview px-2.5 py-1.5 rounded-xl text-[11px] font-medium transition">Orizzontale</button>
+        </div>
+        <button id="previewSwapBtn" type="button" title="Inverti foto" class="p-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Pulsanti di azione post-scatto -->
+      <div class="w-full grid grid-cols-2 gap-2.5 shrink-0 pb-1">
+        <button id="retakeBtn" type="button" class="py-3 rounded-2xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-white font-semibold text-sm flex items-center justify-center gap-2 transition">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>
+          </svg>
+          Rifà scatto
+        </button>
+        <button id="downloadBtn" type="button" class="py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          Scarica foto
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- CONTROLLI INFERIORI (Visibili in modalità scatto) -->
+  <footer id="cameraControls" class="w-full px-4 pt-2 pb-4 sm:pb-5 bg-gradient-to-t from-black via-black/95 to-transparent z-30 shrink-0">
+    <div class="max-w-[460px] mx-auto flex flex-col gap-3">
+      <!-- Riga opzioni compatte: Layout + Mirror + Timestamp + Countdown -->
+      <div class="flex items-center justify-between gap-2">
+        <!-- Selettore Layout -->
+        <div class="flex items-center bg-zinc-900/90 border border-zinc-800 rounded-2xl p-1 gap-0.5">
+          <button data-layout="pip" type="button" title="Riquadro (PiP)" class="layout-btn p-2 rounded-xl transition flex items-center gap-1 text-[11px] font-medium">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="18" height="18" rx="3" />
+              <rect x="12" y="5" width="7" height="8" rx="1.5" fill="currentColor" fill-opacity="0.35" />
+            </svg>
+          </button>
+          <button data-layout="split-v" type="button" title="Schermo diviso verticale" class="layout-btn p-2 rounded-xl transition flex items-center gap-1 text-[11px] font-medium">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="18" height="18" rx="3" />
+              <line x1="3" y1="12" x2="21" y2="12" />
+            </svg>
+          </button>
+          <button data-layout="split-h" type="button" title="Schermo diviso orizzontale" class="layout-btn p-2 rounded-xl transition flex items-center gap-1 text-[11px] font-medium">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="18" height="18" rx="3" />
+              <line x1="12" y1="3" x2="12" y2="21" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Opzioni rapide: Specchio, Timestamp, Timer -->
+        <div class="flex items-center gap-1.5">
+          <button id="mirrorBtn" type="button" title="Specchio fotocamera anteriore"
+            class="px-2.5 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-300 text-[11px] font-medium flex items-center gap-1 transition">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3v18"/><path d="m7 8-4 4 4 4"/><path d="m17 8 4 4-4 4"/>
+            </svg>
+          </button>
+          <button id="timestampBtn" type="button" title="Mostra data e ora"
+            class="px-2.5 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-300 text-[11px] font-medium flex items-center gap-1 transition">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/>
+            </svg>
+          </button>
+          <button id="timerBtn" type="button" title="Countdown 3-2-1"
+            class="px-2.5 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-300 text-[11px] font-semibold flex items-center gap-1 transition min-w-[44px] justify-center">
+            <span id="timerLabel">Off</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Riga principale di scatto: Inverti | Scatto grande | Angolo PiP -->
+      <div class="flex items-center justify-around pt-0.5">
+        <!-- Pulsante Inverti Fotocamere -->
+        <button id="swapBtn" type="button" title="Inverti fotocamere"
+          class="w-12 h-12 rounded-full bg-zinc-900 hover:bg-zinc-800 active:scale-95 border border-zinc-700/80 text-white flex items-center justify-center transition">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+            <path d="M3 3v5h5"/>
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+            <path d="M16 16h5v5"/>
+          </svg>
+        </button>
+
+        <!-- Pulsante di scatto circolare grande -->
+        <button id="shutterBtn" type="button" aria-label="Scatta foto" class="shutter-btn">
+          <span class="shutter-inner"></span>
+        </button>
+
+        <!-- Pulsante rapido sposta angolo PiP / Reset sequenziale -->
+        <button id="cornerBtn" type="button" title="Sposta angolo riquadro (PiP)"
+          class="w-12 h-12 rounded-full bg-zinc-900 hover:bg-zinc-800 active:scale-95 border border-zinc-700/80 text-white flex items-center justify-center transition">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="3"/>
+            <rect x="13" y="13" width="5" height="5" rx="1" fill="currentColor"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- MODALE PROVA DEMO / CARICA DA GALLERIA -->
+  <div id="demoModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
+    <div class="w-full max-w-md bg-zinc-900 border border-zinc-700/80 rounded-3xl p-5 shadow-2xl flex flex-col gap-4">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <h3 class="text-base font-bold text-white">Modalità Demo</h3>
+          <p class="text-xs text-zinc-400 mt-0.5">Carica due foto dalla galleria o genera immagini di test per provare subito layout e salvataggio.</p>
+        </div>
+        <button id="closeDemoModal" type="button" class="p-1.5 rounded-full bg-zinc-800 text-zinc-300 hover:text-white">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="grid grid-cols-2 gap-3">
+        <label class="flex flex-col items-center justify-center gap-2 p-4 rounded-2xl bg-zinc-950 border border-dashed border-zinc-700 hover:border-emerald-500 cursor-pointer text-center transition">
+          <svg class="w-6 h-6 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span class="text-xs font-medium text-zinc-200">Foto Posteriore</span>
+          <span id="demoBackName" class="text-[10px] text-zinc-500 truncate max-w-full">Scegli immagine</span>
+          <input id="demoBackInput" type="file" accept="image/*" class="hidden" />
+        </label>
+
+        <label class="flex flex-col items-center justify-center gap-2 p-4 rounded-2xl bg-zinc-950 border border-dashed border-zinc-700 hover:border-sky-400 cursor-pointer text-center transition">
+          <svg class="w-6 h-6 text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span class="text-xs font-medium text-zinc-200">Foto Anteriore</span>
+          <span id="demoFrontName" class="text-[10px] text-zinc-500 truncate max-w-full">Scegli immagine</span>
+          <input id="demoFrontInput" type="file" accept="image/*" class="hidden" />
+        </label>
+      </div>
+
+      <div class="flex flex-col gap-2">
+        <button id="combineUploadedBtn" type="button" class="w-full py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-sm transition disabled:opacity-40" disabled>
+          Combina foto caricate
+        </button>
+        <button id="generateSampleDemoBtn" type="button" class="w-full py-2.5 rounded-2xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-white font-semibold text-xs transition">
+          Usa immagini di test generate
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Canvas nascosto per la generazione ad alta risoluzione -->
+  <canvas id="exportCanvas" class="hidden"></canvas>
+
+  <script>
+    /**
+     * DoppiaVista - Logica applicativa
+     * Supporta:
+     * 1. Modalità Simultanea (Live): doppia getUserMedia ('environment' + 'user')
+     * 2. Modalità Sequenziale (Fallback automatico / manuale): 2 passi guidati
+     * 3. Composizione alta risoluzione su HTML5 Canvas con ritaglio proporzionale (object-cover)
+     * 4. Modalità Demo con upload da galleria o immagini sintetiche
+     */
+
+    const state = {
+      mode: 'simultaneous',        // 'simultaneous' | 'sequential'
+      userForcedMode: false,       // true se l'utente ha scelto manualmente la modalità
+      layout: 'pip',               // 'pip' | 'split-v' | 'split-h'
+      pipCorner: 'tr',             // 'tl' | 'tr' | 'bl' | 'br'
+      swapped: false,              // false = back primario / front secondario
+      mirrorFront: true,           // specchio per selfie
+      showTimestamp: true,         // data/ora stile polaroid
+      countdownSeconds: 0,         // 0 (off) | 3
+      seqStep: 1,                  // 1 = scatto posteriore, 2 = scatto anteriore
+      isBusy: false,
+      streams: {
+        back: null,
+        front: null
+      },
+      captured: {
+        back: null,                // HTMLCanvasElement o HTMLImageElement
+        front: null
+      },
+      demoUploads: {
+        back: null,
+        front: null
+      },
+      finalDataUrl: null
+    };
+
+    // Riferimenti DOM
+    const el = {
+      flashOverlay: document.getElementById('flashOverlay'),
+      toastContainer: document.getElementById('toastContainer'),
+      toastIcon: document.getElementById('toastIcon'),
+      toastText: document.getElementById('toastText'),
+      modeStatusText: document.getElementById('modeStatusText'),
+      toggleModeBtn: document.getElementById('toggleModeBtn'),
+      modeDot: document.getElementById('modeDot'),
+      modeBtnLabel: document.getElementById('modeBtnLabel'),
+      openDemoBtn: document.getElementById('openDemoBtn'),
+      cameraView: document.getElementById('cameraView'),
+      previewView: document.getElementById('previewView'),
+      cameraControls: document.getElementById('cameraControls'),
+      permissionPlaceholder: document.getElementById('permissionPlaceholder'),
+      permissionDesc: document.getElementById('permissionDesc'),
+      retryCameraBtn: document.getElementById('retryCameraBtn'),
+      placeholderDemoBtn: document.getElementById('placeholderDemoBtn'),
+      liveStage: document.getElementById('liveStage'),
+      slotPrimary: document.getElementById('slotPrimary'),
+      slotSecondary: document.getElementById('slotSecondary'),
+      videoBack: document.getElementById('videoBack'),
+      videoFront: document.getElementById('videoFront'),
+      capturedBackPreview: document.getElementById('capturedBackPreview'),
+      capturedFrontPreview: document.getElementById('capturedFrontPreview'),
+      badgeBack: document.getElementById('badgeBack'),
+      badgeFront: document.getElementById('badgeFront'),
+      seqBanner: document.getElementById('seqBanner'),
+      seqStepText: document.getElementById('seqStepText'),
+      pipHint: document.getElementById('pipHint'),
+      liveTimestamp: document.getElementById('liveTimestamp'),
+      countdownOverlay: document.getElementById('countdownOverlay'),
+      countdownNumber: document.getElementById('countdownNumber'),
+      shutterBtn: document.getElementById('shutterBtn'),
+      swapBtn: document.getElementById('swapBtn'),
+      cornerBtn: document.getElementById('cornerBtn'),
+      mirrorBtn: document.getElementById('mirrorBtn'),
+      timestampBtn: document.getElementById('timestampBtn'),
+      timerBtn: document.getElementById('timerBtn'),
+      timerLabel: document.getElementById('timerLabel'),
+      finalImage: document.getElementById('finalImage'),
+      retakeBtn: document.getElementById('retakeBtn'),
+      downloadBtn: document.getElementById('downloadBtn'),
+      previewSwapBtn: document.getElementById('previewSwapBtn'),
+      demoModal: document.getElementById('demoModal'),
+      closeDemoModal: document.getElementById('closeDemoModal'),
+      demoBackInput: document.getElementById('demoBackInput'),
+      demoFrontInput: document.getElementById('demoFrontInput'),
+      demoBackName: document.getElementById('demoBackName'),
+      demoFrontName: document.getElementById('demoFrontName'),
+      combineUploadedBtn: document.getElementById('combineUploadedBtn'),
+      generateSampleDemoBtn: document.getElementById('generateSampleDemoBtn'),
+      exportCanvas: document.getElementById('exportCanvas')
+    };
+
+    const CORNERS = ['tr', 'tl', 'bl', 'br'];
+    let toastTimer = null;
+    let clockInterval = null;
+
+    // --- UTILITÀ ---
+
+    function showToast(message, type = 'info') {
+      el.toastText.textContent = message;
+      el.toastIcon.className = 'w-2 h-2 rounded-full shrink-0 ' + (
+        type === 'warning' ? 'bg-amber-400' :
+        type === 'error' ? 'bg-rose-400' :
+        'bg-emerald-400'
+      );
+      el.toastContainer.classList.remove('opacity-0', '-translate-y-2');
+      el.toastContainer.classList.add('opacity-100', 'translate-y-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.toastContainer.classList.add('opacity-0', '-translate-y-2');
+        el.toastContainer.classList.remove('opacity-100', 'translate-y-0');
+      }, 3600);
+    }
+
+    function triggerFlash() {
+      el.flashOverlay.classList.remove('flash-active');
+      void el.flashOverlay.offsetWidth;
+      el.flashOverlay.classList.add('flash-active');
+    }
+
+    function getFormattedTimestamp() {
+      const now = new Date();
+      const dd = String(now.getDate()).padStart(2, '0');
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      const yyyy = now.getFullYear();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const min = String(now.getMinutes()).padStart(2, '0');
+      return `${dd}/${mm}/${yyyy} • ${hh}:${min}`;
+    }
+
+    function updateClock() {
+      el.liveTimestamp.textContent = getFormattedTimestamp();
+    }
+
+    // --- GESTIONE STREAM FOTOCAMERA ---
+
+    function stopStream(key) {
+      if (state.streams[key]) {
+        state.streams[key].getTracks().forEach(t => t.stop());
+        state.streams[key] = null;
+      }
+      if (key === 'back') el.videoBack.srcObject = null;
+      if (key === 'front') el.videoFront.srcObject = null;
+    }
+
+    function stopAllStreams() {
+      stopStream('back');
+      stopStream('front');
+    }
+
+    async function openCamera(facingMode) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('getUserMedia non supportato in questo browser.');
+      }
+      const constraints = {
+        audio: false,
+        video: {
+          facingMode: { ideal: facingMode },
+          width: { ideal: 1280 },
+          height: { ideal: 960 }
+        }
+      };
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    }
+
+    async function initCameras() {
+      el.permissionPlaceholder.classList.add('hidden');
+      stopAllStreams();
+      state.captured.back = null;
+      state.captured.front = null;
+      state.seqStep = 1;
+      el.capturedBackPreview.classList.add('hidden');
+      el.capturedFrontPreview.classList.add('hidden');
+      el.videoBack.classList.remove('hidden');
+      el.videoFront.classList.remove('hidden');
+
+      if (state.mode === 'simultaneous') {
+        el.modeStatusText.textContent = 'Avvio doppia vista live...';
+        try {
+          // Prova ad aprire prima posteriore, poi anteriore contemporaneamente
+          const backStream = await openCamera('environment');
+          state.streams.back = backStream;
+          el.videoBack.srcObject = backStream;
+
+          try {
+            const frontStream = await openCamera('user');
+            state.streams.front = frontStream;
+            el.videoFront.srcObject = frontStream;
+            el.modeStatusText.textContent = 'Modalità Simultanea (Live)';
+            updateModeUI();
+            applyStageLayout();
+            showToast('Entrambe le fotocamere attive in tempo reale.', 'info');
+            return;
+          } catch (frontErr) {
+            // Molti smartphone bloccano il secondo sensore hardware
+            console.warn('Secondo sensore non disponibile simultaneamente:', frontErr);
+            if (!state.userForcedMode) {
+              state.mode = 'sequential';
+              el.modeStatusText.textContent = 'Modalità Sequenziale (2 passi)';
+              updateModeUI();
+              applyStageLayout();
+              showToast('Questo dispositivo non supporta 2 fotocamere live insieme: passaggio automatico alla Modalità Sequenziale.', 'warning');
+              return;
+            } else {
+              throw frontErr;
+            }
+          }
+        } catch (err) {
+          console.error('Errore avvio fotocamera:', err);
+          showPermissionError(err);
+        }
+      } else {
+        // Modalità Sequenziale: apre solo la camera necessaria per il passo corrente
+        await startSequentialStep(state.seqStep);
+      }
+    }
+
+    async function startSequentialStep(step) {
+      state.seqStep = step;
+      el.modeStatusText.textContent = step === 1 ? 'Sequenziale • Passo 1/2' : 'Sequenziale • Passo 2/2';
+      updateModeUI();
+      applyStageLayout();
+
+      try {
+        if (step === 1) {
+          stopStream('front');
+          if (!state.streams.back) {
+            const s = await openCamera('environment');
+            state.streams.back = s;
+            el.videoBack.srcObject = s;
+          }
+          el.videoBack.classList.remove('hidden');
+          el.capturedBackPreview.classList.add('hidden');
+          el.seqStepText.textContent = 'Passo 1 di 2: Scatta Posteriore';
+          el.shutterBtn.classList.remove('step-two');
+        } else {
+          stopStream('back');
+          if (!state.streams.front) {
+            const s = await openCamera('user');
+            state.streams.front = s;
+            el.videoFront.srcObject = s;
+          }
+          el.videoFront.classList.remove('hidden');
+          el.capturedFrontPreview.classList.add('hidden');
+          el.seqStepText.textContent = 'Passo 2 di 2: Scatta Anteriore';
+          el.shutterBtn.classList.add('step-two');
+        }
+      } catch (err) {
+        console.error('Errore passo sequenziale:', err);
+        showPermissionError(err);
+      }
+    }
+
+    function showPermissionError(err) {
+      stopAllStreams();
+      el.permissionPlaceholder.classList.remove('hidden');
+      el.modeStatusText.textContent = 'Fotocamera non disponibile';
+      if (err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')) {
+        el.permissionDesc.textContent = 'Permesso fotocamera negato. Abilitalo dalle impostazioni del browser o usa la modalità Demo.';
+      } else {
+        el.permissionDesc.textContent = 'Nessuna fotocamera rilevata o browser non compatibile. Puoi usare subito la modalità Demo con due foto.';
+      }
+    }
+
+    // --- UI E LAYOUT ---
+
+    function updateModeUI() {
+      if (state.mode === 'simultaneous') {
+        el.modeDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400';
+        el.modeBtnLabel.textContent = 'Simultanea';
+        el.seqBanner.classList.add('hidden');
+      } else {
+        el.modeDot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400';
+        el.modeBtnLabel.textContent = 'Sequenziale';
+        el.seqBanner.classList.remove('hidden');
+      }
+    }
+
+    function applyMirrorUI() {
+      el.videoFront.classList.toggle('mirror', state.mirrorFront);
+      el.mirrorBtn.classList.toggle('bg-emerald-500/20', state.mirrorFront);
+      el.mirrorBtn.classList.toggle('border-emerald-500/60', state.mirrorFront);
+      el.mirrorBtn.classList.toggle('text-emerald-300', state.mirrorFront);
+    }
+
+    function applyTimestampUI() {
+      el.liveTimestamp.classList.toggle('hidden', !state.showTimestamp);
+      el.timestampBtn.classList.toggle('bg-emerald-500/20', state.showTimestamp);
+      el.timestampBtn.classList.toggle('border-emerald-500/60', state.showTimestamp);
+      el.timestampBtn.classList.toggle('text-emerald-300', state.showTimestamp);
+    }
+
+    function applyLayoutButtonsUI() {
+      document.querySelectorAll('.layout-btn').forEach(btn => {
+        const active = btn.dataset.layout === state.layout;
+        btn.classList.toggle('bg-white', active);
+        btn.classList.toggle('text-zinc-950', active);
+        btn.classList.toggle('text-zinc-400', !active);
+      });
+      document.querySelectorAll('.layout-btn-preview').forEach(btn => {
+        const active = btn.dataset.layout === state.layout;
+        btn.classList.toggle('bg-emerald-500', active);
+        btn.classList.toggle('text-zinc-950', active);
+        btn.classList.toggle('text-zinc-300', !active);
+      });
+    }
+
+    function applyStageLayout() {
+      applyLayoutButtonsUI();
+
+      // In modalità sequenziale passo 1 mostriamo a schermo intero la camera posteriore
+      if (state.mode === 'sequential' && state.seqStep === 1 && !state.captured.back) {
+        el.liveStage.className = 'relative w-full h-full overflow-hidden bg-black';
+        el.slotPrimary.className = 'relative w-full h-full overflow-hidden bg-zinc-900';
+        el.slotSecondary.className = 'hidden';
+        el.pipHint.classList.add('hidden');
+        return;
+      }
+
+      // Ordina i nodi DOM in base a swapped
+      const primaryNode = state.swapped ? el.slotSecondary : el.slotPrimary;
+      const secondaryNode = state.swapped ? el.slotPrimary : el.slotSecondary;
+
+      // Assicura visibilità
+      primaryNode.classList.remove('hidden');
+      secondaryNode.classList.remove('hidden');
+
+      if (state.layout === 'pip') {
+        el.liveStage.className = 'relative w-full h-full overflow-hidden bg-black';
+        primaryNode.className = 'relative w-full h-full overflow-hidden bg-zinc-900 z-0';
+        secondaryNode.className = `absolute z-10 w-[32%] aspect-[3/4] rounded-2xl overflow-hidden bg-zinc-900 border-2 border-white shadow-2xl cursor-pointer transition-all duration-200 pip-${state.pipCorner}`;
+        el.pipHint.classList.remove('hidden');
+      } else if (state.layout === 'split-v') {
+        el.liveStage.className = 'w-full h-full overflow-hidden bg-black grid grid-rows-2 gap-1 p-1';
+        primaryNode.className = 'relative w-full h-full overflow-hidden bg-zinc-900 rounded-2xl';
+        secondaryNode.className = 'relative w-full h-full overflow-hidden bg-zinc-900 rounded-2xl';
+        el.pipHint.classList.add('hidden');
+      } else {
+        el.liveStage.className = 'w-full h-full overflow-hidden bg-black grid grid-cols-2 gap-1 p-1';
+        primaryNode.className = 'relative w-full h-full overflow-hidden bg-zinc-900 rounded-2xl';
+        secondaryNode.className = 'relative w-full h-full overflow-hidden bg-zinc-900 rounded-2xl';
+        el.pipHint.classList.add('hidden');
+      }
+
+      // Assicura l'ordine corretto in modalità split
+      el.liveStage.appendChild(primaryNode);
+      el.liveStage.appendChild(secondaryNode);
+    }
+
+    function cyclePipCorner() {
+      const idx = CORNERS.indexOf(state.pipCorner);
+      state.pipCorner = CORNERS[(idx + 1) % CORNERS.length];
+      if (state.layout === 'pip') {
+        applyStageLayout();
+        if (!el.previewView.classList.contains('hidden')) {
+          renderFinalComposite();
+        }
+      }
+    }
+
+    // --- CATTURA & COUNTDOWN ---
+
+    function runCountdown(seconds) {
+      return new Promise(resolve => {
+        if (!seconds || seconds <= 0) return resolve();
+        let current = seconds;
+        el.countdownOverlay.classList.remove('hidden');
+        const tick = () => {
+          el.countdownNumber.textContent = current;
+          el.countdownNumber.classList.remove('countdown-pop');
+          void el.countdownNumber.offsetWidth;
+          el.countdownNumber.classList.add('countdown-pop');
+          if (current <= 0) {
+            el.countdownOverlay.classList.add('hidden');
+            resolve();
+            return;
+          }
+          current--;
+          setTimeout(tick, 850);
+        };
+        tick();
+      });
+    }
+
+    function captureVideoFrame(videoEl, mirror = false) {
+      const w = videoEl.videoWidth || 1280;
+      const h = videoEl.videoHeight || 960;
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext('2d');
+      if (mirror) {
+        ctx.translate(w, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(videoEl, 0, 0, w, h);
+      return c;
+    }
+
+    async function handleShutter() {
+      if (state.isBusy) return;
+      state.isBusy = true;
+
+      try {
+        if (state.mode === 'simultaneous') {
+          if (!state.streams.back || !state.streams.front) {
+            showToast('Attendi che entrambe le fotocamere siano pronte.', 'warning');
+            return;
+          }
+          await runCountdown(state.countdownSeconds);
+          triggerFlash();
+          state.captured.back = captureVideoFrame(el.videoBack, false);
+          state.captured.front = captureVideoFrame(el.videoFront, state.mirrorFront);
+          openPreview();
+        } else {
+          // Modalità Sequenziale
+          if (state.seqStep === 1) {
+            if (!state.streams.back) {
+              showToast('Fotocamera posteriore non pronta.', 'warning');
+              return;
+            }
+            await runCountdown(state.countdownSeconds);
+            triggerFlash();
+            state.captured.back = captureVideoFrame(el.videoBack, false);
+            el.capturedBackPreview.src = state.captured.back.toDataURL('image/jpeg', 0.92);
+            el.videoBack.classList.add('hidden');
+            el.capturedBackPreview.classList.remove('hidden');
+
+            // Passa subito al Passo 2 (Anteriore)
+            showToast('Ottimo! Ora inquadrati per il selfie.', 'info');
+            await startSequentialStep(2);
+          } else {
+            if (!state.streams.front) {
+              showToast('Fotocamera anteriore non pronta.', 'warning');
+              return;
+            }
+            await runCountdown(state.countdownSeconds);
+            triggerFlash();
+            state.captured.front = captureVideoFrame(el.videoFront, state.mirrorFront);
+            openPreview();
+          }
+        }
+      } finally {
+        state.isBusy = false;
+      }
+    }
+
+    // --- COMPOSIZIONE CANVAS ALTA RISOLUZIONE (object-cover) ---
+
+    function drawRoundedRectPath(ctx, x, y, w, h, r) {
+      const radius = Math.min(r, w / 2, h / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + radius, y);
+      ctx.arcTo(x + w, y, x + w, y + h, radius);
+      ctx.arcTo(x + w, y + h, x, y + h, radius);
+      ctx.arcTo(x, y + h, x, y, radius);
+      ctx.arcTo(x, y, x + w, y, radius);
+      ctx.closePath();
+    }
+
+    function drawImageCover(ctx, source, dx, dy, dWidth, dHeight) {
+      const sWidth = source.videoWidth || source.naturalWidth || source.width;
+      const sHeight = source.videoHeight || source.naturalHeight || source.height;
+      if (!sWidth || !sHeight) return;
+
+      const sRatio = sWidth / sHeight;
+      const dRatio = dWidth / dHeight;
+
+      let sx = 0, sy = 0, sw = sWidth, sh = sHeight;
+      if (sRatio > dRatio) {
+        sw = sHeight * dRatio;
+        sx = (sWidth - sw) / 2;
+      } else {
+        sh = sWidth / dRatio;
+        sy = (sHeight - sh) / 2;
+      }
+      ctx.drawImage(source, sx, sy, sw, sh, dx, dy, dWidth, dHeight);
+    }
+
+    function renderFinalComposite() {
+      const back = state.captured.back;
+      const front = state.captured.front;
+      if (!back || !front) return;
+
+      const primary = state.swapped ? front : back;
+      const secondary = state.swapped ? back : front;
+
+      const canvas = el.exportCanvas;
+      const ctx = canvas.getContext('2d');
+
+      // Alta risoluzione 3:4 (ottima per smartphone e social)
+      const W = 1200;
+      const H = 1600;
+      canvas.width = W;
+      canvas.height = H;
+
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(0, 0, W, H);
+
+      if (state.layout === 'pip') {
+        // Sfondo pieno
+        drawImageCover(ctx, primary, 0, 0, W, H);
+
+        // Riquadro PiP
+        const pipW = Math.round(W * 0.34);
+        const pipH = Math.round(pipW * (4 / 3));
+        const margin = 44;
+        let px = W - pipW - margin;
+        let py = margin;
+        if (state.pipCorner === 'tl') { px = margin; py = margin; }
+        if (state.pipCorner === 'bl') { px = margin; py = H - pipH - margin; }
+        if (state.pipCorner === 'br') { px = W - pipW - margin; py = H - pipH - margin; }
+
+        // Ombra morbida
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.55)';
+        ctx.shadowBlur = 32;
+        ctx.shadowOffsetY = 12;
+        drawRoundedRectPath(ctx, px, py, pipW, pipH, 36);
+        ctx.fillStyle = '#000';
+        ctx.fill();
+        ctx.restore();
+
+        // Immagine ritagliata
+        ctx.save();
+        drawRoundedRectPath(ctx, px, py, pipW, pipH, 36);
+        ctx.clip();
+        drawImageCover(ctx, secondary, px, py, pipW, pipH);
+        ctx.restore();
+
+        // Bordo bianco
+        ctx.save();
+        drawRoundedRectPath(ctx, px, py, pipW, pipH, 36);
+        ctx.lineWidth = 8;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        ctx.restore();
+      } else if (state.layout === 'split-v') {
+        const gap = 14;
+        const cellH = (H - gap * 3) / 2;
+        const cellW = W - gap * 2;
+
+        ctx.save();
+        drawRoundedRectPath(ctx, gap, gap, cellW, cellH, 32);
+        ctx.clip();
+        drawImageCover(ctx, primary, gap, gap, cellW, cellH);
+        ctx.restore();
+
+        ctx.save();
+        drawRoundedRectPath(ctx, gap, gap * 2 + cellH, cellW, cellH, 32);
+        ctx.clip();
+        drawImageCover(ctx, secondary, gap, gap * 2 + cellH, cellW, cellH);
+        ctx.restore();
+      } else {
+        const gap = 14;
+        const cellW = (W - gap * 3) / 2;
+        const cellH = H - gap * 2;
+
+        ctx.save();
+        drawRoundedRectPath(ctx, gap, gap, cellW, cellH, 32);
+        ctx.clip();
+        drawImageCover(ctx, primary, gap, gap, cellW, cellH);
+        ctx.restore();
+
+        ctx.save();
+        drawRoundedRectPath(ctx, gap * 2 + cellW, gap, cellW, cellH, 32);
+        ctx.clip();
+        drawImageCover(ctx, secondary, gap * 2 + cellW, gap, cellW, cellH);
+        ctx.restore();
+      }
+
+      // Timestamp opzionale stile polaroid
+      if (state.showTimestamp) {
+        const stamp = getFormattedTimestamp();
+        ctx.save();
+        ctx.font = '600 32px Inter, monospace';
+        const textW = ctx.measureText(stamp).width;
+        const padX = 24;
+        const padY = 14;
+        const bx = 44;
+        const by = H - 44 - 36 - padY;
+
+        drawRoundedRectPath(ctx, bx, by, textW + padX * 2, 36 + padY * 2, 16);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
+        ctx.fill();
+        ctx.fillStyle = '#fcd34d';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(stamp, bx + padX, by + (36 + padY * 2) / 2 + 1);
+        ctx.restore();
+      }
+
+      state.finalDataUrl = canvas.toDataURL('image/jpeg', 0.94);
+      el.finalImage.src = state.finalDataUrl;
+    }
+
+    function openPreview() {
+      stopAllStreams();
+      renderFinalComposite();
+      applyLayoutButtonsUI();
+      el.cameraView.classList.add('hidden');
+      el.cameraControls.classList.add('hidden');
+      el.previewView.classList.remove('hidden');
+    }
+
+    function backToCamera() {
+      el.previewView.classList.add('hidden');
+      el.cameraView.classList.remove('hidden');
+      el.cameraControls.classList.remove('hidden');
+      initCameras();
+    }
+
+    function downloadPhoto() {
+      if (!state.finalDataUrl) return;
+      const now = new Date();
+      const name = `DoppiaVista_${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}.jpg`;
+      const a = document.createElement('a');
+      a.href = state.finalDataUrl;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      showToast('Foto salvata nel dispositivo!', 'info');
+    }
+
+    // --- MODALITÀ DEMO ---
+
+    function loadFileAsImage(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = reject;
+          img.src = reader.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function createSampleCanvas(type) {
+      const c = document.createElement('canvas');
+      c.width = 900;
+      c.height = 1200;
+      const ctx = c.getContext('2d');
+
+      if (type === 'back') {
+        const grad = ctx.createLinearGradient(0, 0, 0, 1200);
+        grad.addColorStop(0, '#0f172a');
+        grad.addColorStop(0.55, '#1e3a5f');
+        grad.addColorStop(1, '#064e3b');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 900, 1200);
+
+        // Paesaggio stilizzato
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.arc(650, 320, 90, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#065f46';
+        ctx.beginPath();
+        ctx.moveTo(0, 780);
+        ctx.lineTo(280, 520);
+        ctx.lineTo(580, 760);
+        ctx.lineTo(780, 580);
+        ctx.lineTo(900, 720);
+        ctx.lineTo(900, 1200);
+        ctx.lineTo(0, 1200);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(255,255,255,0.9)';
+        ctx.font = 'bold 46px Inter, sans-serif';
+        ctx.fillText('Fotocamera Posteriore', 60, 1080);
+        ctx.font = '500 30px Inter, sans-serif';
+        ctx.fillStyle = 'rgba(255,255,255,0.65)';
+        ctx.fillText('Esempio Demo • Paesaggio', 60, 1130);
+      } else {
+        const grad = ctx.createLinearGradient(0, 0, 900, 1200);
+        grad.addColorStop(0, '#18181b');
+        grad.addColorStop(1, '#0f172a');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 900, 1200);
+
+        // Ritratto stilizzato
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(450, 460, 150, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#0284c7';
+        ctx.beginPath();
+        ctx.ellipse(450, 940, 260, 300, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(255,255,255,0.9)';
+        ctx.font = 'bold 48px Inter, sans-serif';
+        ctx.fillText('Selfie Anteriore', 60, 1080);
+        ctx.font = '500 30px Inter, sans-serif';
+        ctx.fillStyle = 'rgba(255,255,255,0.65)';
+        ctx.fillText('Esempio Demo', 60, 1130);
+      }
+      return c;
+    }
+
+    // --- EVENT LISTENERS ---
+
+    el.toggleModeBtn.addEventListener('click', () => {
+      state.userForcedMode = true;
+      state.mode = state.mode === 'simultaneous' ? 'sequential' : 'simultaneous';
+      showToast(`Passato a Modalità ${state.mode === 'simultaneous' ? 'Simultanea' : 'Sequenziale'}.`, 'info');
+      initCameras();
+    });
+
+    el.retryCameraBtn.addEventListener('click', () => initCameras());
+
+    el.shutterBtn.addEventListener('click', handleShutter);
+
+    el.swapBtn.addEventListener('click', () => {
+      state.swapped = !state.swapped;
+      applyStageLayout();
+    });
+
+    el.previewSwapBtn.addEventListener('click', () => {
+      state.swapped = !state.swapped;
+      renderFinalComposite();
+    });
+
+    el.cornerBtn.addEventListener('click', cyclePipCorner);
+    el.slotSecondary.addEventListener('click', () => {
+      if (state.layout === 'pip') cyclePipCorner();
+    });
+
+    el.mirrorBtn.addEventListener('click', () => {
+      state.mirrorFront = !state.mirrorFront;
+      applyMirrorUI();
+      showToast(state.mirrorFront ? 'Effetto specchio attivo' : 'Effetto specchio disattivato', 'info');
+    });
+
+    el.timestampBtn.addEventListener('click', () => {
+      state.showTimestamp = !state.showTimestamp;
+      applyTimestampUI();
+    });
+
+    el.timerBtn.addEventListener('click', () => {
+      state.countdownSeconds = state.countdownSeconds === 0 ? 3 : 0;
+      el.timerLabel.textContent = state.countdownSeconds === 0 ? 'Off' : '3s';
+      el.timerBtn.classList.toggle('bg-emerald-500/20', state.countdownSeconds > 0);
+      el.timerBtn.classList.toggle('border-emerald-500/60', state.countdownSeconds > 0);
+      el.timerBtn.classList.toggle('text-emerald-300', state.countdownSeconds > 0);
+    });
+
+    document.querySelectorAll('.layout-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.layout = btn.dataset.layout;
+        applyStageLayout();
+      });
+    });
+
+    document.querySelectorAll('.layout-btn-preview').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.layout = btn.dataset.layout;
+        applyLayoutButtonsUI();
+        renderFinalComposite();
+      });
+    });
+
+    el.retakeBtn.addEventListener('click', backToCamera);
+    el.downloadBtn.addEventListener('click', downloadPhoto);
+
+    // Modale Demo
+    const openDemo = () => el.demoModal.classList.remove('hidden');
+    const closeDemo = () => el.demoModal.classList.add('hidden');
+    el.openDemoBtn.addEventListener('click', openDemo);
+    el.placeholderDemoBtn.addEventListener('click', openDemo);
+    el.closeDemoModal.addEventListener('click', closeDemo);
+
+    el.demoBackInput.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      state.demoUploads.back = await loadFileAsImage(file);
+      el.demoBackName.textContent = file.name;
+      el.combineUploadedBtn.disabled = !(state.demoUploads.back && state.demoUploads.front);
+    });
+
+    el.demoFrontInput.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      state.demoUploads.front = await loadFileAsImage(file);
+      el.demoFrontName.textContent = file.name;
+      el.combineUploadedBtn.disabled = !(state.demoUploads.back && state.demoUploads.front);
+    });
+
+    el.combineUploadedBtn.addEventListener('click', () => {
+      if (!state.demoUploads.back || !state.demoUploads.front) return;
+      state.captured.back = state.demoUploads.back;
+      state.captured.front = state.demoUploads.front;
+      closeDemo();
+      openPreview();
+    });
+
+    el.generateSampleDemoBtn.addEventListener('click', () => {
+      state.captured.back = createSampleCanvas('back');
+      state.captured.front = createSampleCanvas('front');
+      closeDemo();
+      openPreview();
+    });
+
+    // Pulizia stream alla chiusura della pagina
+    window.addEventListener('beforeunload', stopAllStreams);
+
+    // Avvio
+    window.addEventListener('DOMContentLoaded', () => {
+      updateClock();
+      clockInterval = setInterval(updateClock, 15000);
+      applyMirrorUI();
+      applyTimestampUI();
+      applyLayoutButtonsUI();
+      updateModeUI();
+      initCameras();
+    });
+  </script>
+</body>
+</html>
