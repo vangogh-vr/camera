@@ -23,6 +23,7 @@
       --muted: #9aa4b2;
       --accent: #38bdf8;
       --accent-2: #22c55e;
+      --warn: #f59e0b;
       --danger: #ef4444;
       --border: rgba(255, 255, 255, 0.1);
       --radius: 16px;
@@ -93,6 +94,7 @@
       background: var(--accent-2);
     }
     .dot.seq { background: var(--accent); }
+    .dot.warn { background: var(--warn); }
 
     button, select, label.btn {
       font: inherit;
@@ -299,6 +301,19 @@
       line-height: 1.35;
     }
 
+    .diag {
+      font-size: 0.72rem;
+      color: #cbd5e1;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+      display: none;
+      white-space: pre-wrap;
+      line-height: 1.35;
+    }
+    .diag.visible { display: block; }
+
     input[type="file"] { display: none; }
   </style>
 </head>
@@ -322,12 +337,12 @@
       <div class="slot rear-slot" id="rearSlot">
         <video id="rearVideo" autoplay playsinline muted></video>
         <img id="rearImg" alt="Posteriore" style="display:none;" />
-        <span class="badge">Posteriore</span>
+        <span class="badge" id="rearBadge">Posteriore</span>
       </div>
       <div class="slot front-slot" id="frontSlot">
         <video id="frontVideo" autoplay playsinline muted class="mirror"></video>
         <img id="frontImg" alt="Anteriore" style="display:none;" />
-        <span class="badge">Anteriore</span>
+        <span class="badge" id="frontBadge">Anteriore</span>
       </div>
       <div class="countdown-overlay" id="countdown">3</div>
     </div>
@@ -344,6 +359,7 @@
         <button type="button" id="mirrorBtn">Specchio: ON</button>
         <button type="button" id="timerBtn">Timer: OFF</button>
         <button type="button" id="stampBtn">Data/Ora: ON</button>
+        <button type="button" id="diagBtn">Diagnostica</button>
       </div>
 
       <div class="shutter-row">
@@ -358,8 +374,9 @@
       </div>
 
       <div class="status" id="status">
-        Tocca Scatta per acquisire. Se il browser non apre entrambe le fotocamere insieme, puoi passare alla modalità Sequenziale o usare Demo.
+        Inizializzazione fotocamere...
       </div>
+      <div class="diag" id="diagBox"></div>
     </div>
 
     <div class="preview-card" id="previewCard">
@@ -384,8 +401,11 @@
       seqStep: 0,
       rearStream: null,
       frontStream: null,
+      rearDeviceId: null,
+      frontDeviceId: null,
       capturedRear: null,
       capturedFront: null,
+      freezeTimer: null,
       busy: false
     };
 
@@ -395,8 +415,12 @@
       frontVideo: document.getElementById("frontVideo"),
       rearImg: document.getElementById("rearImg"),
       frontImg: document.getElementById("frontImg"),
+      rearBadge: document.getElementById("rearBadge"),
+      frontBadge: document.getElementById("frontBadge"),
       countdown: document.getElementById("countdown"),
       status: document.getElementById("status"),
+      diagBox: document.getElementById("diagBox"),
+      diagBtn: document.getElementById("diagBtn"),
       modeLabel: document.getElementById("modeLabel"),
       modeBadge: document.getElementById("modeBadge"),
       modeDot: document.getElementById("modeDot"),
@@ -419,6 +443,18 @@
       el.status.textContent = msg;
     }
 
+    function updateDiag(extra = "") {
+      const rearTrack = state.rearStream ? state.rearStream.getVideoTracks()[0] : null;
+      const frontTrack = state.frontStream ? state.frontStream.getVideoTracks()[0] : null;
+      const lines = [
+        `Modalità: ${state.sequential ? "Sequenziale" : "Simultanea"}`,
+        `Posteriore: ${rearTrack ? rearTrack.readyState : "off"} | id=${state.rearDeviceId ? state.rearDeviceId.slice(0, 8) : "-"} | t=${el.rearVideo.currentTime.toFixed(2)}s`,
+        `Anteriore:  ${frontTrack ? frontTrack.readyState : "off"} | id=${state.frontDeviceId ? state.frontDeviceId.slice(0, 8) : "-"} | t=${el.frontVideo.currentTime.toFixed(2)}s`
+      ];
+      if (extra) lines.push(extra);
+      el.diagBox.textContent = lines.join("\n");
+    }
+
     function applyStageClasses() {
       el.stage.className = `stage-wrap layout-${state.layout} ${state.corners[state.cornerIdx]}`;
       el.frontVideo.classList.toggle("mirror", state.mirrorFront);
@@ -426,37 +462,104 @@
       el.pipCornerBtn.style.display = state.layout === "pip" ? "inline-flex" : "none";
     }
 
-    function updateModeUI() {
+    function updateModeUI(isFallback = false) {
       if (state.sequential) {
         el.modeLabel.textContent = "Modalità Sequenziale (2 passi)";
         el.modeBadge.textContent = "Sequenziale";
-        el.modeDot.classList.add("seq");
+        el.modeDot.className = isFallback ? "dot warn" : "dot seq";
       } else {
         el.modeLabel.textContent = "Modalità Simultanea (Live)";
         el.modeBadge.textContent = "Simultanea";
-        el.modeDot.classList.remove("seq");
+        el.modeDot.className = "dot";
+      }
+    }
+
+    function stopFreezeWatcher() {
+      if (state.freezeTimer) {
+        clearInterval(state.freezeTimer);
+        state.freezeTimer = null;
       }
     }
 
     function stopStreams() {
+      stopFreezeWatcher();
       [state.rearStream, state.frontStream].forEach((s) => {
         if (s) s.getTracks().forEach((t) => t.stop());
       });
       state.rearStream = null;
       state.frontStream = null;
+      el.rearVideo.srcObject = null;
+      el.frontVideo.srcObject = null;
     }
 
-    async function openCamera(facingMode) {
-      return navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: facingMode }, width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: false
-      });
+    async function discoverCameraIds() {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const videos = devices.filter((d) => d.kind === "videoinput");
+        let rear = videos.find((d) => /back|rear|environment|posteriore/i.test(d.label));
+        let front = videos.find((d) => /front|user|selfie|anteriore/i.test(d.label));
+        if (!rear && videos.length > 0) rear = videos[videos.length - 1];
+        if (!front && videos.length > 1) front = videos[0];
+        if (rear && front && rear.deviceId === front.deviceId && videos.length > 1) {
+          front = videos.find((d) => d.deviceId !== rear.deviceId);
+        }
+        state.rearDeviceId = rear ? rear.deviceId : null;
+        state.frontDeviceId = front ? front.deviceId : null;
+      } catch {
+        // ignore
+      }
+    }
+
+    async function openCamera(facingMode, deviceId = null) {
+      const videoConstraints = deviceId
+        ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+        : { facingMode: { ideal: facingMode }, width: { ideal: 1280 }, height: { ideal: 720 } };
+      return navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
+    }
+
+    function startFreezeWatcher() {
+      stopFreezeWatcher();
+      let lastRear = el.rearVideo.currentTime;
+      let lastFront = el.frontVideo.currentTime;
+      let rearStallCount = 0;
+      let frontStallCount = 0;
+
+      state.freezeTimer = setInterval(async () => {
+        if (state.sequential || !state.rearStream || !state.frontStream) return;
+
+        const rTrack = state.rearStream.getVideoTracks()[0];
+        const fTrack = state.frontStream.getVideoTracks()[0];
+        const rNow = el.rearVideo.currentTime;
+        const fNow = el.frontVideo.currentTime;
+
+        const rDead = !rTrack || rTrack.readyState !== "live";
+        const fDead = !fTrack || fTrack.readyState !== "live";
+
+        rearStallCount = (rNow === lastRear || rDead) ? rearStallCount + 1 : 0;
+        frontStallCount = (fNow === lastFront || fDead) ? frontStallCount + 1 : 0;
+        lastRear = rNow;
+        lastFront = fNow;
+
+        el.rearBadge.textContent = rearStallCount >= 1 ? "Posteriore (bloccata)" : "Posteriore";
+        el.frontBadge.textContent = frontStallCount >= 1 ? "Anteriore (bloccata)" : "Anteriore";
+        updateDiag();
+
+        if (rearStallCount >= 2 || frontStallCount >= 2) {
+          const which = rearStallCount >= 2 ? "posteriore" : "anteriore";
+          stopFreezeWatcher();
+          state.sequential = true;
+          updateModeUI(true);
+          updateDiag(`Auto-fallback: fotocamera ${which} bloccata dal dispositivo.`);
+          setStatus(`La fotocamera ${which} si è congelata (limite hardware del dispositivo). Passato automaticamente alla modalità Sequenziale per evitare frame bloccati.`);
+          await prepareSequentialStep(0);
+        }
+      }, 900);
     }
 
     async function initCameras() {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         state.sequential = true;
-        updateModeUI();
+        updateModeUI(true);
         setStatus("getUserMedia non disponibile: usa Demo o carica due foto.");
         return;
       }
@@ -466,20 +569,31 @@
       el.frontImg.style.display = "none";
       el.rearVideo.style.display = "block";
       el.frontVideo.style.display = "block";
+      el.rearBadge.textContent = "Posteriore";
+      el.frontBadge.textContent = "Anteriore";
 
       if (!state.sequential) {
         try {
-          const rear = await openCamera("environment");
-          const front = await openCamera("user");
+          await discoverCameraIds();
+          const rear = await openCamera("environment", state.rearDeviceId);
           state.rearStream = rear;
-          state.frontStream = front;
           el.rearVideo.srcObject = rear;
+          await el.rearVideo.play().catch(() => {});
+
+          await discoverCameraIds();
+          const front = await openCamera("user", state.frontDeviceId);
+          state.frontStream = front;
           el.frontVideo.srcObject = front;
-          setStatus("Entrambe le fotocamere attive. Tocca il pulsante centrale per scattare.");
+          await el.frontVideo.play().catch(() => {});
+
+          setStatus("Entrambe le fotocamere richieste in modalità Simultanea. Verifica in corso...");
+          updateDiag("Avvio controllo anti-congelamento...");
+          startFreezeWatcher();
           return;
         } catch (err) {
           state.sequential = true;
-          updateModeUI();
+          updateModeUI(true);
+          updateDiag(`Errore apertura simultanea: ${err.name || err.message}`);
           setStatus("Apertura simultanea non supportata su questo dispositivo: passo alla Sequenziale.");
         }
       }
@@ -490,11 +604,15 @@
     async function prepareSequentialStep(step) {
       state.seqStep = step;
       stopStreams();
+      el.rearBadge.textContent = "Posteriore";
+      el.frontBadge.textContent = "Anteriore";
+
       if (step === 0) {
         try {
-          state.rearStream = await openCamera("environment");
+          state.rearStream = await openCamera("environment", state.rearDeviceId);
           el.rearVideo.style.display = "block";
           el.rearVideo.srcObject = state.rearStream;
+          await el.rearVideo.play().catch(() => {});
           el.frontVideo.style.display = "none";
           setStatus("Passo 1/2: inquadra con la fotocamera POSTERIORE e tocca Scatta.");
         } catch {
@@ -502,14 +620,16 @@
         }
       } else {
         try {
-          state.frontStream = await openCamera("user");
+          state.frontStream = await openCamera("user", state.frontDeviceId);
           el.frontVideo.style.display = "block";
           el.frontVideo.srcObject = state.frontStream;
+          await el.frontVideo.play().catch(() => {});
           setStatus("Passo 2/2: inquadra con la fotocamera ANTERIORE e tocca Scatta.");
         } catch {
           setStatus("Impossibile aprire l'anteriore: usa il pulsante Ant. per caricare una foto.");
         }
       }
+      updateDiag();
     }
 
     function makeDemoCanvas(label, hue) {
@@ -646,10 +766,15 @@
       await runCountdown();
 
       if (!state.sequential) {
-        state.capturedRear = captureSourceToCanvas(el.rearVideo, el.rearImg, "POSTERIORE", 205);
-        state.capturedFront = captureSourceToCanvas(el.frontVideo, el.frontImg, "ANTERIORE", 145);
+        await new Promise((resolve) => {
+          requestAnimationFrame(() => {
+            state.capturedRear = captureSourceToCanvas(el.rearVideo, el.rearImg, "POSTERIORE", 205);
+            state.capturedFront = captureSourceToCanvas(el.frontVideo, el.frontImg, "ANTERIORE", 145);
+            resolve();
+          });
+        });
         renderComposite();
-        setStatus("Foto composta! Puoi cambiare layout anche qui sotto o scaricare il PNG.");
+        setStatus("Foto composta nello stesso frame! Puoi cambiare layout qui sotto o scaricare il PNG.");
       } else if (state.seqStep === 0) {
         state.capturedRear = captureSourceToCanvas(el.rearVideo, el.rearImg, "POSTERIORE", 205);
         el.rearImg.src = state.capturedRear.toDataURL("image/jpeg", 0.9);
@@ -702,13 +827,19 @@
       if (el.previewCard.classList.contains("visible")) renderComposite();
     });
 
+    el.diagBtn.addEventListener("click", () => {
+      el.diagBox.classList.toggle("visible");
+      updateDiag();
+    });
+
     el.toggleModeBtn.addEventListener("click", async () => {
       state.sequential = !state.sequential;
-      updateModeUI();
+      updateModeUI(false);
       await initCameras();
     });
 
     el.demoBtn.addEventListener("click", () => {
+      stopFreezeWatcher();
       state.capturedRear = makeDemoCanvas("POSTERIORE DEMO", 205);
       state.capturedFront = makeDemoCanvas("ANTERIORE DEMO", 145);
       el.rearImg.src = state.capturedRear.toDataURL("image/jpeg", 0.9);
@@ -775,7 +906,7 @@
     }
 
     applyStageClasses();
-    updateModeUI();
+    updateModeUI(false);
     initCameras();
   </script>
 </body>
