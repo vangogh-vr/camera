@@ -229,6 +229,27 @@
     }
     .countdown-overlay.active { display: flex; }
 
+    .shutter-bar {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .shutter {
+      width: 72px;
+      height: 72px;
+      border-radius: 50%;
+      background: var(--text);
+      border: 5px solid var(--panel-2);
+      outline: 2px solid var(--text);
+      margin: 0 auto;
+    }
+
     .controls {
       background: var(--panel);
       border: 1px solid var(--border);
@@ -257,24 +278,6 @@
       background: var(--text);
       color: var(--bg);
       font-weight: 700;
-    }
-
-    .shutter-row {
-      display: grid;
-      grid-template-columns: 1fr auto 1fr;
-      gap: 10px;
-      align-items: center;
-      margin-top: 2px;
-    }
-
-    .shutter {
-      width: 72px;
-      height: 72px;
-      border-radius: 50%;
-      background: var(--text);
-      border: 5px solid var(--panel-2);
-      outline: 2px solid var(--text);
-      margin: 0 auto;
     }
 
     .preview-card {
@@ -347,6 +350,18 @@
       <div class="countdown-overlay" id="countdown">3</div>
     </div>
 
+    <!-- Pulsante di scatto spostato subito sotto i frame -->
+    <div class="shutter-bar">
+      <button type="button" id="demoBtn">Demo</button>
+      <button type="button" class="shutter" id="shutterBtn" aria-label="Scatta foto"></button>
+      <div style="display:flex; gap:6px; justify-content:flex-end;">
+        <label class="btn" for="rearFile">Post.</label>
+        <label class="btn" for="frontFile">Ant.</label>
+      </div>
+      <input type="file" id="rearFile" accept="image/*" />
+      <input type="file" id="frontFile" accept="image/*" />
+    </div>
+
     <div class="controls">
       <div class="seg" role="group" aria-label="Layout">
         <button type="button" data-layout="pip" class="active">Riquadro</button>
@@ -360,17 +375,6 @@
         <button type="button" id="timerBtn">Timer: OFF</button>
         <button type="button" id="stampBtn">Data/Ora: ON</button>
         <button type="button" id="diagBtn">Diagnostica</button>
-      </div>
-
-      <div class="shutter-row">
-        <button type="button" id="demoBtn">Demo</button>
-        <button type="button" class="shutter" id="shutterBtn" aria-label="Scatta foto"></button>
-        <div style="display:flex; gap:6px; justify-content:flex-end;">
-          <label class="btn" for="rearFile">Post.</label>
-          <label class="btn" for="frontFile">Ant.</label>
-        </div>
-        <input type="file" id="rearFile" accept="image/*" />
-        <input type="file" id="frontFile" accept="image/*" />
       </div>
 
       <div class="status" id="status">
@@ -443,11 +447,24 @@
       el.status.textContent = msg;
     }
 
+    function resetCaptures() {
+      state.capturedRear = null;
+      state.capturedFront = null;
+      state.seqStep = 0;
+      el.rearImg.src = "";
+      el.frontImg.src = "";
+      el.rearImg.style.display = "none";
+      el.frontImg.style.display = "none";
+      el.previewCard.classList.remove("visible");
+    }
+
     function updateDiag(extra = "") {
       const rearTrack = state.rearStream ? state.rearStream.getVideoTracks()[0] : null;
       const frontTrack = state.frontStream ? state.frontStream.getVideoTracks()[0] : null;
       const lines = [
         `Modalità: ${state.sequential ? "Sequenziale" : "Simultanea"}`,
+        `Passo seq: ${state.sequential ? state.seqStep + 1 : "-"}`,
+        `Scatti pronti: Post=${state.capturedRear ? "SI" : "NO"} | Ant=${state.capturedFront ? "SI" : "NO"}`,
         `Posteriore: ${rearTrack ? rearTrack.readyState : "off"} | id=${state.rearDeviceId ? state.rearDeviceId.slice(0, 8) : "-"} | t=${el.rearVideo.currentTime.toFixed(2)}s`,
         `Anteriore:  ${frontTrack ? frontTrack.readyState : "off"} | id=${state.frontDeviceId ? state.frontDeviceId.slice(0, 8) : "-"} | t=${el.frontVideo.currentTime.toFixed(2)}s`
       ];
@@ -547,10 +564,11 @@
         if (rearStallCount >= 2 || frontStallCount >= 2) {
           const which = rearStallCount >= 2 ? "posteriore" : "anteriore";
           stopFreezeWatcher();
+          resetCaptures();
           state.sequential = true;
           updateModeUI(true);
           updateDiag(`Auto-fallback: fotocamera ${which} bloccata dal dispositivo.`);
-          setStatus(`La fotocamera ${which} si è congelata (limite hardware del dispositivo). Passato automaticamente alla modalità Sequenziale per evitare frame bloccati.`);
+          setStatus(`La fotocamera ${which} si è congelata (limite hardware del dispositivo). Passato alla modalità Sequenziale: premi Scatta per la foto 1/2.`);
           await prepareSequentialStep(0);
         }
       }, 900);
@@ -565,8 +583,7 @@
       }
 
       stopStreams();
-      el.rearImg.style.display = "none";
-      el.frontImg.style.display = "none";
+      resetCaptures();
       el.rearVideo.style.display = "block";
       el.frontVideo.style.display = "block";
       el.rearBadge.textContent = "Posteriore";
@@ -586,7 +603,7 @@
           el.frontVideo.srcObject = front;
           await el.frontVideo.play().catch(() => {});
 
-          setStatus("Entrambe le fotocamere richieste in modalità Simultanea. Verifica in corso...");
+          setStatus("Entrambe le fotocamere richieste in modalità Simultanea. Premi Scatta quando sei pronto.");
           updateDiag("Avvio controllo anti-congelamento...");
           startFreezeWatcher();
           return;
@@ -594,7 +611,7 @@
           state.sequential = true;
           updateModeUI(true);
           updateDiag(`Errore apertura simultanea: ${err.name || err.message}`);
-          setStatus("Apertura simultanea non supportata su questo dispositivo: passo alla Sequenziale.");
+          setStatus("Apertura simultanea non supportata: passo alla Sequenziale. Premi Scatta per la foto 1/2.");
         }
       }
 
@@ -610,21 +627,23 @@
       if (step === 0) {
         try {
           state.rearStream = await openCamera("environment", state.rearDeviceId);
+          el.rearImg.style.display = "none";
           el.rearVideo.style.display = "block";
           el.rearVideo.srcObject = state.rearStream;
           await el.rearVideo.play().catch(() => {});
           el.frontVideo.style.display = "none";
-          setStatus("Passo 1/2: inquadra con la fotocamera POSTERIORE e tocca Scatta.");
+          setStatus("Passo 1/2: inquadra con la fotocamera POSTERIORE e premi Scatta.");
         } catch {
           setStatus("Impossibile aprire la posteriore: usa il pulsante Post. per caricare una foto.");
         }
       } else {
         try {
           state.frontStream = await openCamera("user", state.frontDeviceId);
+          el.frontImg.style.display = "none";
           el.frontVideo.style.display = "block";
           el.frontVideo.srcObject = state.frontStream;
           await el.frontVideo.play().catch(() => {});
-          setStatus("Passo 2/2: inquadra con la fotocamera ANTERIORE e tocca Scatta.");
+          setStatus("Passo 2/2: inquadra con la fotocamera ANTERIORE e premi Scatta.");
         } catch {
           setStatus("Impossibile aprire l'anteriore: usa il pulsante Ant. per caricare una foto.");
         }
@@ -774,7 +793,7 @@
           });
         });
         renderComposite();
-        setStatus("Foto composta nello stesso frame! Puoi cambiare layout qui sotto o scaricare il PNG.");
+        setStatus("Foto composta nello stesso frame! Puoi cambiare layout o scaricare il PNG.");
       } else if (state.seqStep === 0) {
         state.capturedRear = captureSourceToCanvas(el.rearVideo, el.rearImg, "POSTERIORE", 205);
         el.rearImg.src = state.capturedRear.toDataURL("image/jpeg", 0.9);
@@ -791,6 +810,7 @@
         setStatus("Doppio scatto completato! Anteprima pronta.");
       }
 
+      updateDiag();
       state.busy = false;
     }
 
@@ -875,6 +895,7 @@
             el.frontVideo.style.display = "none";
           }
           if (state.capturedRear && state.capturedFront) renderComposite();
+          updateDiag();
         };
         img.src = url;
       });
@@ -893,9 +914,6 @@
     });
 
     el.discardBtn.addEventListener("click", () => {
-      el.previewCard.classList.remove("visible");
-      state.capturedRear = null;
-      state.capturedFront = null;
       initCameras();
     });
 
